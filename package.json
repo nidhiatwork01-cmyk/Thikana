@@ -9,7 +9,8 @@
     "dev:web": "pnpm --filter @thikana/web dev",
     "build": "pnpm --filter \"./packages/*\" build && pnpm --filter \"./apps/*\" build",
     "test": "pnpm --recursive test",
-    "lint": "pnpm --recursive lint",
+    "lint": "eslint .",
+    "typecheck": "pnpm --filter @thikana/shared-types build && pnpm --filter @thikana/api exec tsc --noEmit && pnpm --filter @thikana/web exec tsc --noEmit",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",
@@ -17,8 +18,11 @@
     "docker:prod:down": "docker compose -f docker-compose.prod.yml down"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
     "prettier": "^3.5.3",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.74.0"
   },
   "packageManager": "pnpm@12.21.0"
 }

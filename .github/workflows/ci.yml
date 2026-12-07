@@ -1,0 +1,141 @@
+name: Thikana CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-typecheck:
+    name: Lint, TypeScript Check & Web Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared-types
+        run: pnpm --filter @thikana/shared-types build
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @thikana/api prisma:generate
+
+      - name: Run ESLint
+        run: pnpm lint
+
+      - name: Run TypeScript check
+        run: pnpm typecheck
+
+      - name: Build web production bundle
+        run: pnpm --filter @thikana/web build
+
+  integration-tests:
+    name: API Integration Tests (Vitest + Supertest + PostGIS + Redis)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: thikana
+          POSTGRES_PASSWORD: thikana_secret
+          POSTGRES_DB: thikana_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U thikana -d thikana_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://thikana:thikana_secret@localhost:5432/thikana_db?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci_test_access_secret_32_characters_long
+      JWT_REFRESH_SECRET: ci_test_refresh_secret_32_characters_long
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared-types & generate Prisma client
+        run: |
+          pnpm --filter @thikana/shared-types build
+          pnpm --filter @thikana/api prisma:generate
+
+      - name: Push Prisma schema, seed Hyderabad data & setup PostGIS
+        run: |
+          pnpm --filter @thikana/api exec prisma db push --skip-generate
+          pnpm --filter @thikana/api prisma:seed
+          pnpm --filter @thikana/api exec tsx prisma/postgis-setup.ts
+
+      - name: Run Vitest + Supertest integration suites
+        run: pnpm --filter @thikana/api test
+
+  docker-build:
+    name: Docker Production Image Builds
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck]
+    strategy:
+      matrix:
+        service:
+          - name: api
+            dockerfile: apps/api/Dockerfile
+          - name: web
+            dockerfile: apps/web/Dockerfile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ${{ matrix.service.name }} Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.service.dockerfile }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}
